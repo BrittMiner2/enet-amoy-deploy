@@ -60,7 +60,7 @@
 <body>
 <main>
   <h1>ENET Amoy testnet deploy</h1>
-  <p class="muted">Polygon Amoy testnet only (chain 80002). Three wallet confirmations, in order: Governance, Treasury, ENET. Your private key and seed phrase never leave Trust Wallet; this page will never ask for them.</p>
+  <p class="muted">Polygon Amoy testnet only (chain 80002). Three wallet confirmations, in order: Governance, Treasury, ENET. Your private key and seed phrase never leave MetaMask; this page will never ask for them.</p>
 
   <section class="panel" aria-label="Deployment target">
     <div class="row"><span class="k">Network</span><span class="v">Polygon Amoy &middot; chain 80002</span></div>
@@ -70,7 +70,7 @@
   </section>
 
   <button id="deployBtn" type="button">Connect wallet and deploy</button>
-  <p class="hint" id="walletHint">Open this page inside Trust Wallet&rsquo;s dApp browser, then tap the button. Approve adding or switching to Polygon Amoy if asked, then confirm the three transactions in order.</p>
+  <p class="hint" id="walletHint">Open this page top-level inside MetaMask&rsquo;s browser (Trust Wallet cannot switch to Amoy; do not use it for this deploy), then tap the button. Approve adding or switching to Polygon Amoy if asked, then confirm the three transactions in order.</p>
 
   <section class="panel" aria-label="Deployment steps">
     <h2>Deployment order</h2>
@@ -191,20 +191,25 @@ document.getElementById("copyAllBtn").onclick = function () {
 };
 
 function getProvider() {
+  // MetaMask is the verified Amoy route; Trust Wallet cannot switch to
+  // Amoy, so never prefer its injected provider when several exist.
   if (window.ethereum) {
     if (Array.isArray(window.ethereum.providers) && window.ethereum.providers.length) {
       for (var i = 0; i < window.ethereum.providers.length; i++) {
         var p = window.ethereum.providers[i];
-        if (p && (p.isTrustWallet || p.isTrust)) return p;
+        if (p && p.isMetaMask) return p;
+      }
+      for (var j = 0; j < window.ethereum.providers.length; j++) {
+        var q = window.ethereum.providers[j];
+        if (q && !q.isTrustWallet && !q.isTrust) return q;
       }
     }
     return window.ethereum;
   }
-  if (window.trustwallet) {
-    if (window.trustwallet.ethereum) return window.trustwallet.ethereum;
-    if (typeof window.trustwallet.request === "function") return window.trustwallet;
-  }
   return null;
+}
+function isTrustProvider(provider) {
+  return !!(provider && (provider.isTrustWallet || provider.isTrust) && !provider.isMetaMask);
 }
 function request(provider, method, params) {
   if (typeof provider.request === "function") return provider.request({ method: method, params: params || [] });
@@ -244,7 +249,7 @@ async function ensureChain(provider) {
   }
   chainId = await request(provider, "eth_chainId");
   if (String(chainId).toLowerCase() !== CHAIN_ID_HEX) {
-    throw new Error("Wallet is not on Polygon Amoy (chain 80002). Stop; nothing was deployed. Switch network in Trust Wallet and tap again.");
+    throw new Error("Wallet is not on Polygon Amoy (chain 80002). Stop; nothing was deployed. Switch network in MetaMask and tap again.");
   }
 }
 async function verifyWallet(provider) {
@@ -253,7 +258,7 @@ async function verifyWallet(provider) {
   if (!addr) throw new Error("No account connected. Stop; nothing was deployed.");
   document.getElementById("walletAddr").textContent = addr;
   if (addr.toLowerCase() !== EXP) {
-    throw new Error("Wrong wallet connected: " + addr + ". Expected " + EXP_DISPLAY + ". Stop; nothing was deployed. Switch to the deployer account in Trust Wallet and tap again.");
+    throw new Error("Wrong wallet connected: " + addr + ". Expected " + EXP_DISPLAY + ". Stop; nothing was deployed. Switch to the deployer account in MetaMask and tap again.");
   }
   var chainId = await request(provider, "eth_chainId");
   if (String(chainId).toLowerCase() !== CHAIN_ID_HEX) {
@@ -291,7 +296,7 @@ async function deploy(provider, name, args) {
   if (state[name]) return state[name].address;
   if (pending[name]) return waitReceipt(provider, name, pending[name]);
   var from = await verifyWallet(provider);
-  setStatus(name, "Confirm in Trust Wallet…", "active");
+  setStatus(name, "Confirm in MetaMask…", "active");
   log("Deploying " + name + "…");
   var data = A[name].bytecode + args.map(encodeAddress).join("");
   var tx;
@@ -310,11 +315,14 @@ async function run() {
   if (running || finished) return;
   running = true;
   btn.disabled = true;
-  btn.textContent = "Working… check Trust Wallet prompts";
+  btn.textContent = "Working… check MetaMask prompts";
   try {
     var provider = getProvider();
     if (!provider) {
-      throw new Error("No injected wallet found in this browser. Open this exact link inside Trust Wallet's dApp browser (Discover / Browser tab), not a regular browser, wait for the page to say the wallet is detected, then tap again. Nothing was deployed.");
+      throw new Error("No injected wallet found in this browser. Open this exact link top-level inside MetaMask's browser, not a regular browser, wait for the page to say the wallet is detected, then tap again. Nothing was deployed.");
+    }
+    if (isTrustProvider(provider)) {
+      throw new Error("Trust Wallet detected. Trust Wallet cannot switch to Polygon Amoy, so this deploy cannot run here. Nothing was deployed. Open this exact link top-level inside MetaMask's browser instead.");
     }
     log("Wallet detected. Connecting…");
     var accounts = await request(provider, "eth_requestAccounts");
@@ -363,7 +371,12 @@ btn.onclick = run;
 /* Reflect wallet presence on load; injection can arrive late in dApp browsers. */
 (function () {
   function reflect() {
-    if (getProvider()) {
+    var detected = getProvider();
+    if (detected && isTrustProvider(detected)) {
+      hintEl.textContent = "Trust Wallet detected: it cannot switch to Polygon Amoy. Do not deploy from here; open this exact link top-level inside MetaMask's browser.";
+      return true;
+    }
+    if (detected) {
       hintEl.textContent = "Wallet detected in this browser. Tap the button, approve Polygon Amoy if asked, then confirm Governance, Treasury, and ENET in order.";
       return true;
     }
